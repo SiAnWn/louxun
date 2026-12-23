@@ -1,7 +1,54 @@
 import Foundation
 import SwiftUI
-import ZIPFoundation
-import UniformTypeIdentifiers
+import SQLite3
+
+// MARK: - SQLite 读取助手（同步，供后台线程调用）
+
+enum SQ {
+    static func openRead(_ path: String) -> OpaquePointer? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            sqlite3_close(db)
+            return nil
+        }
+        return db
+    }
+
+    static func text(_ st: OpaquePointer?, _ i: Int32) -> String {
+        guard let c = sqlite3_column_text(st, i) else { return "" }
+        return String(cString: c)
+    }
+
+    static func int(_ st: OpaquePointer?, _ i: Int32) -> Int {
+        Int(sqlite3_column_int64(st, i))
+    }
+
+    /// 从 images 表取 blob 并降采样成 UIImage（后台线程用）
+    static func thumbnail(_ path: String, tid: Int, idx: Int, maxPixel: CGFloat) -> UIImage? {
+        guard let db = openRead(path) else { return nil }
+        defer { sqlite3_close(db) }
+        var st: OpaquePointer?
+        let sql = "SELECT data FROM images WHERE tid=? AND idx=?"
+        guard sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK else { return nil }
+        defer { sqlite3_finalize(st) }
+        sqlite3_bind_int(st, 1, Int32(tid))
+        sqlite3_bind_int(st, 2, Int32(idx))
+        guard sqlite3_step(st) == SQLITE_ROW,
+              let blob = sqlite3_column_blob(st, 0) else { return nil }
+        let len = Int(sqlite3_column_bytes(st, 0))
+        let data = Data(bytes: blob, count: len)
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxPixel),
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
+        return UIImage(cgImage: cg)
+    }
+}
+
+// MARK: - 库
 
 @MainActor
 final class Library: ObservableObject {
@@ -17,8 +64,8 @@ final class Library: ObservableObject {
         let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         return docs.appendingPathComponent("store", isDirectory: true)
     }
-    private var dataURL: URL { storeDir.appendingPathComponent("data.json") }
-    private var imagesDir: URL { storeDir.appendingPathComponent("images", isDirectory: true) }
+    var dbURL: URL { storeDir.appendingPathComponent("louxun.db") }
+    var dbPath: String { dbURL.path }
 
     var forums: [String] {
         var seen = Set<String>()
@@ -30,104 +77,102 @@ final class Library: ObservableObject {
         return out.sorted()
     }
 
-    func localImageURL(_ rel: String) -> URL {
-        storeDir.appendingPathComponent(rel)
-    }
-
-    // MARK: - 载入
+    // MARK: 载入
 
     func load() {
-        guard !loaded else { return }
         loaded = true
-        guard let data = try? Data(contentsOf: dataURL) else { return }
-        let dec = JSONDecoder()
-        if let env = try? dec.decode(ExportEnvelope.self, from: data) {
-            posts = env.posts.sorted { $0.tid > $1.tid }
-        } else if let arr = try? dec.decode([Post].self, from: data) {
-            posts = arr.sorted { $0.tid > $1.tid }
-        }
+        reload()
     }
 
-    private func save() {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: storeDir, withIntermediateDirectories: true)
-        let env = ExportEnvelope(version: 1, exportedAt: ISO8601DateFormatter().string(from: Date()),
-                                 source: "louxun local store", count: posts.count,
-                                 posts: posts.sorted { $0.tid > $1.tid })
-        let enc = JSONEncoder()
-        if let data = try? enc.encode(env) {
-            try? data.write(to: dataURL, options: .atomic)
+    func reload() {
+        guard let db = SQ.openRead(dbPath) else { posts = []; return }
+        defer { sqlite3_close(db) }
+
+        var counts: [Int: Int] = [:]
+        var st: OpaquePointer?
+        if sqlite3_prepare_v2(db, "SELECT tid, COUNT(*) FROM images GROUP BY tid", -1, &st, nil) == SQLITE_OK {
+            while sqlite3_step(st) == SQLITE_ROW {
+                counts[SQ.int(st, 0)] = SQ.int(st, 1)
+            }
+            sqlite3_finalize(st)
         }
+
+        let sql = """
+        SELECT tid,url,forum,district,title,author_date,views,age,consumption,services,\
+        location,contact,contact_json,content,remote_images,pinned,scraped_at \
+        FROM posts ORDER BY tid DESC
+        """
+        var out: [Post] = []
+        if sqlite3_prepare_v2(db, sql, -1, &st, nil) == SQLITE_OK {
+            while sqlite3_step(st) == SQLITE_ROW {
+                var cj: [String: String] = [:]
+                let cjText = SQ.text(st, 12)
+                if let d = cjText.data(using: .utf8),
+                   let obj = try? JSONSerialization.jsonObject(with: d) as? [String: Any] {
+                    for (k, v) in obj { if let s = v as? String { cj[k] = s } }
+                }
+                var rem: [String] = []
+                let remText = SQ.text(st, 14)
+                if let d = remText.data(using: .utf8),
+                   let arr = try? JSONSerialization.jsonObject(with: d) as? [Any] {
+                    rem = arr.compactMap { $0 as? String }
+                }
+                var p = Post(
+                    tid: SQ.int(st, 0), url: SQ.text(st, 1), forum: SQ.text(st, 2),
+                    district: SQ.text(st, 3), title: SQ.text(st, 4),
+                    authorDate: SQ.text(st, 5), views: SQ.int(st, 6),
+                    age: SQ.text(st, 7), consumption: SQ.text(st, 8),
+                    services: SQ.text(st, 9), location: SQ.text(st, 10),
+                    contact: SQ.text(st, 11), contactParsed: cj,
+                    content: SQ.text(st, 13), remoteImages: rem,
+                    pinned: SQ.int(st, 15) != 0, scrapedAt: SQ.text(st, 16))
+                p.imageCount = counts[p.tid] ?? 0
+                out.append(p)
+            }
+            sqlite3_finalize(st)
+        }
+        posts = out
     }
 
-    // MARK: - 导入 zip
+    // MARK: 导入 .db
 
-    func importZip(url: URL) {
+    func importDb(url: URL) {
         isImporting = true
-        importStatus = "解压中…"
+        importStatus = "导入中…"
         let secured = url.startAccessingSecurityScopedResource()
         defer { if secured { url.stopAccessingSecurityScopedResource() } }
-
         let fm = FileManager.default
-        let tmp = fm.temporaryDirectory.appendingPathComponent("louxun-import-\(UUID().uuidString)")
-        defer { try? fm.removeItem(at: tmp) }
-
         do {
-            try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
-            try FileManager.default.unzipItem(at: url, to: tmp)
-
-            let dataJSON = tmp.appendingPathComponent("data.json")
-            guard let data = try? Data(contentsOf: dataJSON) else {
-                importStatus = "❌ zip 里找不到 data.json"
-                isImporting = false
-                return
+            try fm.createDirectory(at: storeDir, withIntermediateDirectories: true)
+            if fm.fileExists(atPath: dbPath) {
+                try fm.removeItem(at: dbURL)
             }
-            let dec = JSONDecoder()
-            guard let env = try? dec.decode(ExportEnvelope.self, from: data) else {
-                importStatus = "❌ data.json 解析失败"
-                isImporting = false
-                return
-            }
-
-            importStatus = "导入 \(env.posts.count) 条…"
-            try fm.createDirectory(at: imagesDir, withIntermediateDirectories: true)
-
-            var byTid: [Int: Post] = [:]
-            for p in posts { byTid[p.tid] = p }
-
-            var added = 0, updated = 0
-            for var p in env.posts {
-                // 拷贝图片到本库
-                var fixedLocal: [String] = []
-                for rel in p.localImages {
-                    let src = tmp.appendingPathComponent(rel)
-                    let dst = imagesDir.appendingPathComponent("\(p.tid)").appendingPathComponent((rel as NSString).lastPathComponent)
-                    if fm.fileExists(atPath: src.path) {
-                        try? fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
-                        try? fm.removeItem(at: dst)
-                        try? fm.copyItem(at: src, to: dst)
-                        fixedLocal.append("images/\(p.tid)/\(dst.lastPathComponent)")
-                    }
-                }
-                if !fixedLocal.isEmpty { p.localImages = fixedLocal }
-
-                if byTid[p.tid] == nil { added += 1 } else { updated += 1 }
-                byTid[p.tid] = p
-            }
-            posts = Array(byTid.values).sorted { $0.tid > $1.tid }
-            save()
-            importStatus = "✅ 完成：新增 \(added) 条，更新 \(updated) 条，共 \(posts.count) 条"
+            try fm.copyItem(at: url, to: dbURL)
+            reload()
+            importStatus = "✅ 导入完成，共 \(posts.count) 条"
         } catch {
             importStatus = "❌ 导入失败：\(error.localizedDescription)"
         }
         isImporting = false
     }
 
-    // MARK: - 删除单条
+    // MARK: 删除单条
 
     func delete(_ post: Post) {
-        posts.removeAll { $0.tid == post.tid }
-        try? FileManager.default.removeItem(at: imagesDir.appendingPathComponent("\(post.tid)"))
-        save()
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(dbPath, &db, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK else { return }
+        defer { sqlite3_close(db) }
+        var st: OpaquePointer?
+        if sqlite3_prepare_v2(db, "DELETE FROM posts WHERE tid=?", -1, &st, nil) == SQLITE_OK {
+            sqlite3_bind_int(st, 1, Int32(post.tid))
+            sqlite3_step(st)
+            sqlite3_finalize(st)
+        }
+        if sqlite3_prepare_v2(db, "DELETE FROM images WHERE tid=?", -1, &st, nil) == SQLITE_OK {
+            sqlite3_bind_int(st, 1, Int32(post.tid))
+            sqlite3_step(st)
+            sqlite3_finalize(st)
+        }
+        reload()
     }
 }

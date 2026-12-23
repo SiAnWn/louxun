@@ -2,10 +2,12 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-// MARK: - 缩略图（降采样加载，防卡顿）
+// MARK: - 缩略图（从 db blob 降采样，后台线程）
 
-struct ThumbImage: View {
-    let url: URL
+struct DBThumb: View {
+    let dbPath: String
+    let tid: Int
+    let idx: Int
     let width: CGFloat
     let height: CGFloat
     @State private var image: UIImage?
@@ -16,35 +18,20 @@ struct ThumbImage: View {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
             } else {
                 RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.15))
-                    .overlay(Image(systemName: "photo").foregroundStyle(.gray.opacity(0.4)))
             }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .task(id: url) {
-            let u = url
-            let w = width * 2
-            let h = height * 2
+        .task(id: "\(tid)-\(idx)") {
+            let p = dbPath, t = tid, i = idx
+            let w = width * 2, h = height * 2
             let loaded = await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
                 DispatchQueue.global(qos: .userInitiated).async {
-                    c.resume(returning: ThumbnailLoader.load(u, maxPixel: max(w, h)))
+                    c.resume(returning: SQ.thumbnail(p, tid: t, idx: i, maxPixel: max(w, h)))
                 }
             }
             image = loaded
         }
-    }
-}
-
-enum ThumbnailLoader {
-    static func load(_ url: URL, maxPixel: CGFloat) -> UIImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
-        let opts: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: Int(maxPixel),
-        ]
-        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary) else { return nil }
-        return UIImage(cgImage: cg)
     }
 }
 
@@ -97,7 +84,7 @@ struct RootView: View {
                 }
                 List(filtered) { post in
                     NavigationLink(value: post) {
-                        PostRow(post: post)
+                        PostRow(post: post, dbPath: library.dbPath)
                     }
                 }
                 .listStyle(.plain)
@@ -118,12 +105,15 @@ struct RootView: View {
             }
             .fileImporter(
                 isPresented: $showImporter,
-                allowedContentTypes: [.zip],
+                allowedContentTypes: [
+                    UTType(filenameExtension: "db") ?? .data,
+                    UTType(filenameExtension: "sqlite3") ?? .data,
+                ],
                 allowsMultipleSelection: false
             ) { result in
                 if case .success(let urls) = result, let url = urls.first {
                     showStatus = true
-                    library.importZip(url: url)
+                    library.importDb(url: url)
                 }
             }
             .sheet(isPresented: $showStatus) {
@@ -175,6 +165,7 @@ struct RootView: View {
 
 struct PostRow: View {
     let post: Post
+    let dbPath: String
 
     var body: some View {
         HStack(spacing: 10) {
@@ -201,15 +192,14 @@ struct PostRow: View {
 
     @ViewBuilder
     private var thumb: some View {
-        if let first = post.localImages.first {
-            ThumbImage(url: Library.shared.localImageURL(first), width: 56, height: 72)
+        if post.imageCount > 0 {
+            DBThumb(dbPath: dbPath, tid: post.tid, idx: 0, width: 56, height: 72)
         } else if let firstRemote = post.remoteImages.first {
             RemoteThumb(urlString: firstRemote, width: 56, height: 72)
         } else {
             RoundedRectangle(cornerRadius: 6)
                 .fill(Color.gray.opacity(0.15))
                 .frame(width: 56, height: 72)
-                .overlay(Image(systemName: "person.text.rectangle").foregroundStyle(.gray.opacity(0.4)))
         }
     }
 
@@ -230,7 +220,7 @@ struct EmptyLibraryView: View {
                 .foregroundStyle(.secondary)
             Text("库是空的")
                 .font(.headline)
-            Text("点右上角 ↓ 导入 PC 导出的 zip 数据包")
+            Text("点右上角 ↓ 导入 PC 导出的 .db 数据包")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

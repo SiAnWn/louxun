@@ -1,7 +1,6 @@
 import Foundation
 
-struct Post: Codable, Identifiable, Hashable {
-    var id: Int { tid }
+struct Post: Hashable {
     let tid: Int
     let url: String
     let forum: String
@@ -16,10 +15,12 @@ struct Post: Codable, Identifiable, Hashable {
     let contact: String
     let contactParsed: [String: String]
     let content: String
-    let localImages: [String]
     let remoteImages: [String]
     let pinned: Bool
     let scrapedAt: String
+    var imageCount: Int = 0
+
+    var id: Int { tid }
 
     var contactLabel: String {
         if !contact.isEmpty { return contact }
@@ -29,12 +30,4 @@ struct Post: Codable, Identifiable, Hashable {
         }
         return ""
     }
-}
-
-struct ExportEnvelope: Codable {
-    let version: Int?
-    let exportedAt: String?
-    let source: String?
-    let count: Int?
-    let posts: [Post]
 }

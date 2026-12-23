@@ -14,7 +14,7 @@ struct DetailView: View {
                 header
                 if hasInfo { infoCard }
                 if !post.contact.isEmpty || !post.contactParsed.isEmpty { contactCard }
-                if !post.localImages.isEmpty || !post.remoteImages.isEmpty { gallery }
+                if post.imageCount > 0 || !post.remoteImages.isEmpty { gallery }
                 if !post.content.isEmpty { contentCard }
                 footer
             }
@@ -79,7 +79,7 @@ struct DetailView: View {
     }
 
     private var infoCard: some View {
-        card {
+        card(title: "信息") {
             if !post.age.isEmpty { infoRow("年龄", post.age) }
             if !post.consumption.isEmpty { infoRow("消费", post.consumption) }
             if !post.services.isEmpty { infoRow("服务", post.services) }
@@ -135,19 +135,18 @@ struct DetailView: View {
 
     private var gallery: some View {
         card(title: "图片") {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
-                ForEach(Array(post.localImages.enumerated()), id: \.offset) { idx, rel in
-                    ThumbImage(url: library.localImageURL(rel), width: 100, height: 130)
-                        .onTapGesture {
-                            viewerIndex = idx
-                        }
+            if post.imageCount > 0 {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
+                    ForEach(0..<post.imageCount, id: \.self) { i in
+                        DBThumb(dbPath: library.dbPath, tid: post.tid, idx: i, width: 100, height: 130)
+                            .onTapGesture { viewerIndex = i }
+                    }
                 }
-                ForEach(Array(post.remoteImages.enumerated()), id: \.offset) { idx, url in
-                    if post.localImages.isEmpty {
+            } else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
+                    ForEach(Array(post.remoteImages.enumerated()), id: \.offset) { idx, url in
                         RemoteThumb(urlString: url, width: 100, height: 130)
-                            .onTapGesture {
-                                viewerIndex = idx
-                            }
+                            .onTapGesture { viewerIndex = idx }
                     }
                 }
             }
@@ -199,6 +198,36 @@ struct ViewerIndex: Identifiable {
     let id: Int
 }
 
+struct DBFullImage: View {
+    let dbPath: String
+    let tid: Int
+    let idx: Int
+    let width: CGFloat
+    let height: CGFloat
+    @State private var image: UIImage?
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().aspectRatio(contentMode: .fit)
+            } else {
+                ProgressView().tint(.white)
+            }
+        }
+        .frame(width: width, height: height)
+        .task(id: "\(tid)-\(idx)") {
+            let p = dbPath, t = tid, i = idx
+            let w = width * 2, h = height * 2
+            let loaded = await withCheckedContinuation { (c: CheckedContinuation<UIImage?, Never>) in
+                DispatchQueue.global(qos: .userInitiated).async {
+                    c.resume(returning: SQ.thumbnail(p, tid: t, idx: i, maxPixel: max(w, h)))
+                }
+            }
+            image = loaded
+        }
+    }
+}
+
 struct GalleryViewer: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var library: Library
@@ -212,21 +241,16 @@ struct GalleryViewer: View {
         _page = State(initialValue: startIndex)
     }
 
-    private var combined: [(rel: String?, remote: String?)] {
-        var out: [(String?, String?)] = []
-        out += post.localImages.map { ($0, nil) }
-        if post.localImages.isEmpty {
-            out += post.remoteImages.map { (nil, $0) }
-        }
-        return out
+    private var totalCount: Int {
+        post.imageCount > 0 ? post.imageCount : post.remoteImages.count
     }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
             Color.black.ignoresSafeArea()
             TabView(selection: $page) {
-                ForEach(Array(combined.enumerated()), id: \.offset) { idx, entry in
-                    pageView(entry).tag(idx)
+                ForEach(0..<max(totalCount, 1), id: \.self) { idx in
+                    pageView(idx).tag(idx)
                 }
             }
             .tabViewStyle(.page)
@@ -240,7 +264,7 @@ struct GalleryViewer: View {
                             .foregroundStyle(.white.opacity(0.85))
                     }
                     Spacer()
-                    Text("\(page + 1) / \(combined.count)")
+                    Text("\(page + 1) / \(totalCount)")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.7))
                 }
@@ -251,13 +275,13 @@ struct GalleryViewer: View {
     }
 
     @ViewBuilder
-    private func pageView(_ entry: (rel: String?, remote: String?)) -> some View {
-        if let rel = entry.rel {
-            ThumbImage(url: library.localImageURL(rel),
-                       width: UIScreen.main.bounds.width,
-                       height: UIScreen.main.bounds.height * 0.85)
-        } else if let remote = entry.remote {
-            RemoteThumb(urlString: remote,
+    private func pageView(_ idx: Int) -> some View {
+        if post.imageCount > 0 {
+            DBFullImage(dbPath: library.dbPath, tid: post.tid, idx: idx,
+                        width: UIScreen.main.bounds.width,
+                        height: UIScreen.main.bounds.height * 0.85)
+        } else if idx < post.remoteImages.count {
+            RemoteThumb(urlString: post.remoteImages[idx],
                         width: UIScreen.main.bounds.width,
                         height: UIScreen.main.bounds.height * 0.85)
         } else {
