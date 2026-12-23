@@ -36,7 +36,7 @@ struct DetailView: View {
                 library.delete(post)
             }
         }
-        .fullScreenCover(item: $viewerIndexItem) { idx in
+        .fullScreenCover(item: viewerIndexItem) { idx in
             GalleryViewer(post: post, startIndex: idx)
         }
     }

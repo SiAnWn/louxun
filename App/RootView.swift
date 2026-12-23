@@ -103,69 +103,69 @@ struct RootView: View {
                 if forumFilter != nil && !cities.isEmpty {
                     cityChips
                 }
-                List {
-                    ForEach(filtered) { post in
-                        NavigationLink(value: post) {
-                            PostRow(post: post, dbPath: library.dbPath)
-                        }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                        .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
-                    }
-                }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                PostList(posts: filtered, dbPath: library.dbPath)
             }
             .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("楼讯")
-            .navigationDestination(for: Post.self) { post in
-                DetailView(post: post)
-            }
-            .searchable(text: $query, prompt: "搜帖子、区县、联系方式…")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showImporter = true
-                    } label: {
-                        Image(systemName: "square.and.arrow.down")
-                            .foregroundStyle(Theme.neon)
-                    }
+        }
+        .navigationTitle("楼讯")
+        .navigationDestination(for: Post.self) { post in
+            DetailView(post: post)
+        }
+        .searchable(text: $query, prompt: "搜帖子、区县、联系方式…")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    showImporter = true
+                } label: {
+                    Image(systemName: "square.and.arrow.down")
+                        .foregroundStyle(Theme.neon)
                 }
             }
-            .fileImporter(
-                isPresented: $showImporter,
-                allowedContentTypes: [
-                    UTType(filenameExtension: "db") ?? .data,
-                    UTType(filenameExtension: "sqlite3") ?? .data,
-                ],
-                allowsMultipleSelection: false
-            ) { result in
-                if case .success(let urls) = result, let url = urls.first {
-                    showStatus = true
-                    library.importDb(url: url)
-                }
-            }
-            .sheet(isPresented: $showStatus) {
-                VStack(spacing: 16) {
-                    Text(library.importStatus)
-                        .multilineTextAlignment(.center)
-                        .padding()
-                        .foregroundStyle(.white)
-                    Button("关闭") { showStatus = false }
-                        .buttonStyle(.borderedProminent)
-                        .tint(Theme.neon)
-                }
-                .padding()
-                .background(Theme.bg)
-            }
-            .overlay {
-                if library.posts.isEmpty && !library.isImporting {
-                    EmptyLibraryView()
-                }
+        }
+        .fileImporter(
+            isPresented: $showImporter,
+            allowedContentTypes: importTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            handleImport(result)
+        }
+        .sheet(isPresented: $showStatus) {
+            statusSheet
+        }
+        .overlay {
+            if library.posts.isEmpty && !library.isImporting {
+                EmptyLibraryView()
             }
         }
         .toolbarBackground(Theme.bg, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
+    }
+
+    private var importTypes: [UTType] {
+        [UTType(filenameExtension: "db") ?? .data,
+         UTType(filenameExtension: "sqlite3") ?? .data]
+    }
+
+    private func handleImport(_ result: Result<[URL], Error>) {
+        if case .success(let urls) = result, let url = urls.first {
+            showStatus = true
+            library.importDb(url: url)
+        }
+    }
+
+    @ViewBuilder
+    private var statusSheet: some View {
+        VStack(spacing: 16) {
+            Text(library.importStatus)
+                .multilineTextAlignment(.center)
+                .padding()
+                .foregroundStyle(.white)
+            Button("关闭") { showStatus = false }
+                .buttonStyle(.borderedProminent)
+                .tint(Theme.neon)
+        }
+        .padding()
+        .background(Theme.bg)
     }
 
     private var forumChips: some View {
@@ -200,6 +200,24 @@ struct RootView: View {
             .padding(.horizontal, 14)
             .padding(.bottom, 8)
         }
+    }
+}
+
+struct PostList: View {
+    let posts: [Post]
+    let dbPath: String
+
+    var body: some View {
+        List(posts) { post in
+            NavigationLink(value: post) {
+                PostRow(post: post, dbPath: dbPath)
+            }
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
+        }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 }
 
