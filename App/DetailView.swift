@@ -10,7 +10,7 @@ struct DetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
                 header
                 if hasInfo { infoCard }
                 if !post.contact.isEmpty || !post.contactParsed.isEmpty { contactCard }
@@ -18,14 +18,16 @@ struct DetailView: View {
                 if !post.content.isEmpty { contentCard }
                 footer
             }
-            .padding()
+            .padding(14)
         }
-        .navigationTitle(post.title)
+        .background(Theme.bg.ignoresSafeArea())
+        .navigationTitle("帖子详情")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button(role: .destructive) { confirmDelete = true } label: {
                     Image(systemName: "trash")
+                        .foregroundStyle(Theme.neon)
                 }
             }
         }
@@ -49,29 +51,35 @@ struct DetailView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(post.title)
-                .font(.title3.weight(.semibold))
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.white)
             HStack(spacing: 6) {
-                tag(post.forum)
-                if !post.district.isEmpty { tag(post.district) }
+                lampTag(post.forum)
+                if !post.district.isEmpty { lampTag(post.district) }
                 if !post.authorDate.isEmpty {
-                    Text(post.authorDate).font(.caption).foregroundStyle(.secondary)
+                    Text(post.authorDate).font(.system(size: 12)).foregroundStyle(Theme.meta)
                 }
                 if post.views > 0 {
-                    Text("\(post.views) 阅").font(.caption).foregroundStyle(.secondary)
+                    Text("阅读 \(post.views)").font(.system(size: 12)).foregroundStyle(Theme.meta)
                 }
             }
         }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
     }
 
-    private func tag(_ s: String) -> some View {
+    private func lampTag(_ s: String) -> some View {
         Text(s)
-            .font(.caption)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(Color.accentColor.opacity(0.15), in: Capsule())
-            .foregroundStyle(Color.accentColor)
+            .font(.system(size: 12))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Capsule().stroke(Theme.neon.opacity(0.7), lineWidth: 1))
+            .foregroundStyle(Theme.neon)
+            .shadow(color: Theme.neon.opacity(0.4), radius: 4)
     }
 
     private var hasInfo: Bool {
@@ -79,10 +87,10 @@ struct DetailView: View {
     }
 
     private var infoCard: some View {
-        card(title: "信息") {
+        PanelCard(title: "登记栏") {
             if !post.age.isEmpty { infoRow("年龄", post.age) }
             if !post.consumption.isEmpty { infoRow("消费", post.consumption) }
-            if !post.services.isEmpty { infoRow("服务", post.services) }
+            if !post.services.isEmpty { infoRow("项目", post.services) }
             if !post.location.isEmpty { infoRow("位置", post.location) }
         }
     }
@@ -90,18 +98,19 @@ struct DetailView: View {
     private func infoRow(_ label: String, _ value: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Text(label)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.meta)
                 .frame(width: 44, alignment: .leading)
             Text(value)
-                .font(.subheadline)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.body)
                 .textSelection(.enabled)
             Spacer(minLength: 0)
         }
     }
 
     private var contactCard: some View {
-        card(title: "联系方式") {
+        PanelCard(title: "联系票条") {
             let order: [(String, String)] = [
                 ("wechat", "微信"), ("qq", "QQ"), ("phone", "电话"), ("telegram", "TG"),
             ]
@@ -111,13 +120,17 @@ struct DetailView: View {
                         UIPasteboard.general.string = v
                         copiedKey = key
                     } label: {
-                        HStack {
-                            Text(label).font(.subheadline).foregroundStyle(.secondary).frame(width: 44, alignment: .leading)
-                            Text(v).font(.subheadline.weight(.medium)).foregroundStyle(.orange)
-                            Spacer()
-                            Image(systemName: copiedKey == key ? "checkmark.circle.fill" : "doc.on.doc")
-                                .font(.subheadline)
-                                .foregroundStyle(copiedKey == key ? Color.green : Color.secondary)
+                        HStack(spacing: 10) {
+                            NeonTicket(text: "\(label) \(v)")
+                            if copiedKey == key {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Theme.cyan)
+                            } else {
+                                Image(systemName: "doc.on.doc")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(Theme.meta)
+                            }
                         }
                     }
                     .buttonStyle(.plain)
@@ -125,8 +138,8 @@ struct DetailView: View {
             }
             if !post.contact.isEmpty {
                 Text(post.contact)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.meta)
                     .textSelection(.enabled)
                     .padding(.top, 2)
             }
@@ -134,11 +147,11 @@ struct DetailView: View {
     }
 
     private var gallery: some View {
-        card(title: "图片") {
+        PanelCard(title: "照片") {
             if post.imageCount > 0 {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 8)], spacing: 8) {
                     ForEach(0..<post.imageCount, id: \.self) { i in
-                        DBThumb(dbPath: library.dbPath, tid: post.tid, idx: i, width: 100, height: 130)
+                        DBThumb(dbPath: library.dbPath, tid: post.tid, idx: i, width: 100, height: 130, rim: false)
                             .onTapGesture { viewerIndex = i }
                     }
                 }
@@ -154,9 +167,10 @@ struct DetailView: View {
     }
 
     private var contentCard: some View {
-        card(title: "正文") {
+        PanelCard(title: "正文") {
             Text(post.content)
-                .font(.subheadline)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.body)
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -166,29 +180,21 @@ struct DetailView: View {
         VStack(spacing: 8) {
             if let url = URL(string: post.url) {
                 Link(destination: url) {
-                    Label("打开原帖", systemImage: "safari")
-                        .font(.subheadline)
+                    HStack(spacing: 4) {
+                        Text("查看原帖")
+                        Image(systemName: "arrow.up.right")
+                    }
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.cyan)
+                    .shadow(color: Theme.cyan.opacity(0.5), radius: 5)
                 }
             }
-            Text("tid \(post.tid) · 抓取于 \(post.scrapedAt)")
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
+            Text("编号 \(post.tid) · 抓取于 \(post.scrapedAt)")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.meta.opacity(0.7))
         }
         .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-    }
-
-    private func card<Content: View>(title: String? = nil, @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let title {
-                Text(title)
-                    .font(.headline)
-            }
-            content()
-        }
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .padding(.top, 6)
     }
 }
 

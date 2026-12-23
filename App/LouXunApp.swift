@@ -8,6 +8,7 @@ struct LouXunApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(library)
+                .preferredColorScheme(.dark)
                 .task { library.load() }
         }
     }

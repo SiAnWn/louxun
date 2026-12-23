@@ -10,6 +10,7 @@ struct DBThumb: View {
     let idx: Int
     let width: CGFloat
     let height: CGFloat
+    var rim = true
     @State private var image: UIImage?
 
     var body: some View {
@@ -17,11 +18,16 @@ struct DBThumb: View {
             if let image {
                 Image(uiImage: image).resizable().aspectRatio(contentMode: .fill)
             } else {
-                RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.15))
+                RoundedRectangle(cornerRadius: 6).fill(Theme.panel)
             }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(
+            RoundedRectangle(cornerRadius: 6)
+                .stroke(rim ? Theme.neon.opacity(0.45) : Theme.hairline, lineWidth: 1)
+        )
+        .shadow(color: rim ? Theme.neon.opacity(0.35) : .clear, radius: rim ? 4 : 0)
         .task(id: "\(tid)-\(idx)") {
             let p = dbPath, t = tid, i = idx
             let w = width * 2, h = height * 2
@@ -46,11 +52,12 @@ struct RemoteThumb: View {
             case .success(let img):
                 img.resizable().aspectRatio(contentMode: .fill)
             default:
-                RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.15))
+                RoundedRectangle(cornerRadius: 6).fill(Theme.panel)
             }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hairline, lineWidth: 1))
     }
 }
 
@@ -60,12 +67,14 @@ struct RootView: View {
     @EnvironmentObject var library: Library
     @State private var query = ""
     @State private var forumFilter: String? = nil
+    @State private var cityFilter: String? = nil
     @State private var showImporter = false
     @State private var showStatus = false
 
     private var filtered: [Post] {
         var out = library.posts
         if let f = forumFilter { out = out.filter { $0.forum == f } }
+        if let c = cityFilter { out = out.filter { $0.district == c } }
         let q = query.trimmingCharacters(in: .whitespaces)
         if !q.isEmpty {
             out = out.filter {
@@ -76,30 +85,50 @@ struct RootView: View {
         return out
     }
 
+    private var cities: [String] {
+        guard let f = forumFilter else { return [] }
+        var seen = Set<String>()
+        var out: [String] = []
+        for p in library.posts where p.forum == f && !p.district.isEmpty && !seen.contains(p.district) {
+            seen.insert(p.district)
+            out.append(p.district)
+        }
+        return out
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if !library.forums.isEmpty {
-                    forumChips
+                forumChips
+                if forumFilter != nil && !cities.isEmpty {
+                    cityChips
                 }
-                List(filtered) { post in
-                    NavigationLink(value: post) {
-                        PostRow(post: post, dbPath: library.dbPath)
+                List {
+                    ForEach(filtered) { post in
+                        NavigationLink(value: post) {
+                            PostRow(post: post, dbPath: library.dbPath)
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                     }
                 }
                 .listStyle(.plain)
+                .scrollContentBackground(.hidden)
             }
+            .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("楼讯")
             .navigationDestination(for: Post.self) { post in
                 DetailView(post: post)
             }
-            .searchable(text: $query, prompt: "搜标题/联系/地区/内容")
+            .searchable(text: $query, prompt: "搜帖子、区县、联系方式…")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         showImporter = true
                     } label: {
                         Image(systemName: "square.and.arrow.down")
+                            .foregroundStyle(Theme.neon)
                     }
                 }
             }
@@ -121,10 +150,13 @@ struct RootView: View {
                     Text(library.importStatus)
                         .multilineTextAlignment(.center)
                         .padding()
+                        .foregroundStyle(.white)
                     Button("关闭") { showStatus = false }
                         .buttonStyle(.borderedProminent)
+                        .tint(Theme.neon)
                 }
                 .padding()
+                .background(Theme.bg)
             }
             .overlay {
                 if library.posts.isEmpty && !library.isImporting {
@@ -132,34 +164,42 @@ struct RootView: View {
                 }
             }
         }
+        .toolbarBackground(Theme.bg, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
     }
 
     private var forumChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                chip(label: "全部", active: forumFilter == nil) { forumFilter = nil }
+                LampChip(label: "全部", active: forumFilter == nil) {
+                    forumFilter = nil
+                    cityFilter = nil
+                }
                 ForEach(library.forums, id: \.self) { f in
-                    chip(label: f, active: forumFilter == f) {
+                    LampChip(label: f, active: forumFilter == f) {
                         forumFilter = (forumFilter == f) ? nil : f
+                        cityFilter = nil
                     }
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 14)
             .padding(.vertical, 8)
         }
-        .background(Color(.secondarySystemGroupedBackground))
     }
 
-    private func chip(label: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label)
-                .font(.subheadline)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(active ? Color.accentColor : Color.gray.opacity(0.15), in: Capsule())
-                .foregroundStyle(active ? .white : .primary)
+    private var cityChips: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                LampChip(label: "全部城市", active: cityFilter == nil) { cityFilter = nil }
+                ForEach(cities, id: \.self) { c in
+                    LampChip(label: c, active: cityFilter == c) {
+                        cityFilter = (cityFilter == c) ? nil : c
+                    }
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 8)
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -168,38 +208,41 @@ struct PostRow: View {
     let dbPath: String
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 12) {
             thumb
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 Text(post.title)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
                     .lineLimit(2)
                 Text(meta)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.meta)
                     .lineLimit(1)
-                if !post.contactLabel.isEmpty {
-                    Text(post.contactLabel)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .lineLimit(1)
+                if post.contactLabel.isEmpty {
+                    NeonTicket(text: "未留联系方式", dim: true)
+                } else {
+                    NeonTicket(text: post.contactLabel)
                 }
             }
             Spacer(minLength: 0)
         }
-        .padding(.vertical, 4)
+        .padding(10)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Theme.hairline, lineWidth: 1))
     }
 
     @ViewBuilder
     private var thumb: some View {
         if post.imageCount > 0 {
-            DBThumb(dbPath: dbPath, tid: post.tid, idx: 0, width: 56, height: 72)
+            DBThumb(dbPath: dbPath, tid: post.tid, idx: 0, width: 60, height: 76)
         } else if let firstRemote = post.remoteImages.first {
-            RemoteThumb(urlString: firstRemote, width: 56, height: 72)
+            RemoteThumb(urlString: firstRemote, width: 60, height: 76)
         } else {
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color.gray.opacity(0.15))
-                .frame(width: 56, height: 72)
+                .fill(Theme.panel)
+                .frame(width: 60, height: 76)
+                .overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.hairline, lineWidth: 1))
         }
     }
 
@@ -207,7 +250,7 @@ struct PostRow: View {
         var parts = [post.forum]
         if !post.district.isEmpty { parts.append(post.district) }
         if !post.authorDate.isEmpty { parts.append(post.authorDate) }
-        if post.views > 0 { parts.append("\(post.views)阅") }
+        if post.views > 0 { parts.append("阅读 \(post.views)") }
         return parts.joined(separator: " · ")
     }
 }
@@ -217,12 +260,13 @@ struct EmptyLibraryView: View {
         VStack(spacing: 12) {
             Image(systemName: "tray")
                 .font(.system(size: 44))
-                .foregroundStyle(.secondary)
-            Text("库是空的")
+                .foregroundStyle(Theme.meta)
+            Text("巷子还黑着")
                 .font(.headline)
+                .foregroundStyle(.white)
             Text("点右上角 ↓ 导入 PC 导出的 .db 数据包")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.meta)
                 .multilineTextAlignment(.center)
         }
         .padding()
