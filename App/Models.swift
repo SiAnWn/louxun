@@ -1,6 +1,6 @@
 import Foundation
 
-struct Post: Hashable {
+struct Post: Hashable, Identifiable {
     let tid: Int
     let url: String
     let forum: String

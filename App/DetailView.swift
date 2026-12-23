@@ -37,7 +37,7 @@ struct DetailView: View {
             }
         }
         .fullScreenCover(item: viewerIndexItem) { idx in
-            GalleryViewer(post: post, startIndex: idx)
+            GalleryViewer(post: post, startIndex: idx.id)
         }
     }
 
