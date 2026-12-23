@@ -1,0 +1,14 @@
+name: Probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-14
+    steps:
+      - name: Probe marker
+        run: |
+          echo PROBE-OK $(date -u +%s)
+          uname -a
+          xcodebuild -version
